@@ -1049,4 +1049,45 @@ class GlassAdvisorToolsTest {
                 () -> tools.rxToleranceCheck(-2.0, -1.0, null, -2.0, null, null, null, null));
         assertTrue(ex.getMessage().contains("轴位"));
     }
+
+    @Test
+    void baseCurveMinusLensFollowsVogelHalfSePlusSix() {
+        // SE = -4 + (-1)/2 = -4.5 → minus → -4.5/2 + 6 = 3.75 → 就近库存 4
+        String result = tools.baseCurveAdvisor(-4.0, -1.0, null);
+        assertTrue(result.contains("等效球镜 SE：-4.5D"));
+        assertTrue(result.contains("理想值 ≈ 3.75D"));
+        assertTrue(result.contains("推荐前表面基弧：4D"));
+        assertTrue(result.contains("更平备选：2D"));
+    }
+
+    @Test
+    void baseCurvePlusLensFollowsVogelSePlusSix() {
+        // SE = +3 → plus → 3 + 6 = 9 → 就近库存 8
+        String result = tools.baseCurveAdvisor(3.0, null, null);
+        assertTrue(result.contains("等效球镜 SE：+3D"));
+        assertTrue(result.contains("理想值 ≈ 9D"));
+        assertTrue(result.contains("推荐前表面基弧：8D"));
+    }
+
+    @Test
+    void baseCurveFarFromBestFormWarnsOfAdaptation() {
+        // SE = -5 → minus → -2.5 + 6 = 3.5 → 就近库存 4；现戴 10 → 偏差 6D > 2D
+        String result = tools.baseCurveAdvisor(-5.0, null, 10.0);
+        assertTrue(result.contains("现戴 / 对比基弧：10D，推荐 best-form：4D，偏差 6D（偏弯）"));
+        assertTrue(result.contains("需要一段适应期"));
+    }
+
+    @Test
+    void baseCurveNearBestFormIsTolerated() {
+        // SE = -4 → minus → -2 + 6 = 4 → 库存 4；现戴 6 → 偏差 2D ≤ 2D
+        String result = tools.baseCurveAdvisor(-4.0, null, 6.0);
+        assertTrue(result.contains("偏差 2D（偏弯）"));
+        assertTrue(result.contains("多数人可耐受"));
+    }
+
+    @Test
+    void baseCurveRejectsOutOfRangeSph() {
+        assertThrows(IllegalArgumentException.class,
+                () -> tools.baseCurveAdvisor(-40.0, null, null));
+    }
 }
