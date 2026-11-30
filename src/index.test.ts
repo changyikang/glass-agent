@@ -44,7 +44,72 @@ test("exports the expected MCP tool set", () => {
     "spectacle_magnification",
     "digital_eyestrain_guide",
     "rx_tolerance_check",
+    "base_curve_advisor",
   ]);
+});
+
+test("base curve: a minus lens follows Vogel SE/2 + 6", () => {
+  const tool = getTool("base_curve_advisor");
+  // SE = -4 + (-1)/2 = -4.5 → minus → -4.5/2 + 6 = 3.75 → nearest stock 4
+  const result = tool.handler({ sph: -4, cyl: -1 });
+
+  assert.equal(result.isError, undefined);
+  const text = result.content[0].text;
+  assert.match(text, /等效球镜 SE：-4\.5D/);
+  assert.match(text, /理想值 ≈ 3\.75D/);
+  assert.match(text, /推荐前表面基弧：4D/);
+  // flatter alternative one step down = 2D
+  assert.match(text, /更平备选：2D/);
+});
+
+test("base curve: a plus lens follows Vogel SE + 6", () => {
+  const tool = getTool("base_curve_advisor");
+  // SE = +3 → plus → 3 + 6 = 9 → nearest stock 8
+  const result = tool.handler({ sph: 3 });
+
+  assert.equal(result.isError, undefined);
+  const text = result.content[0].text;
+  assert.match(text, /等效球镜 SE：\+3D/);
+  assert.match(text, /理想值 ≈ 9D/);
+  assert.match(text, /推荐前表面基弧：8D/);
+});
+
+test("base curve: plano uses base 6 and has no flatter special note when at stock", () => {
+  const tool = getTool("base_curve_advisor");
+  // SE = 0 → plus branch → 0 + 6 = 6
+  const result = tool.handler({ sph: 0 });
+
+  assert.equal(result.isError, undefined);
+  const text = result.content[0].text;
+  assert.match(text, /理想值 ≈ 6D/);
+  assert.match(text, /推荐前表面基弧：6D/);
+});
+
+test("base curve: a current base curve far from best-form warns of adaptation", () => {
+  const tool = getTool("base_curve_advisor");
+  // SE = -5 → minus → -2.5 + 6 = 3.5 → nearest stock 4; current 10 → deviation 6D > 2D
+  const result = tool.handler({ sph: -5, current_base_curve: 10 });
+
+  assert.equal(result.isError, undefined);
+  const text = result.content[0].text;
+  assert.match(text, /现戴 \/ 对比基弧：10D，推荐 best-form：4D，偏差 6D（偏弯）/);
+  assert.match(text, /需要一段适应期/);
+});
+
+test("base curve: a current base curve near best-form is tolerated", () => {
+  const tool = getTool("base_curve_advisor");
+  // SE = -4 → minus → -2 + 6 = 4 → stock 4; current 6 → deviation 2D ≤ 2D
+  const result = tool.handler({ sph: -4, current_base_curve: 6 });
+
+  assert.equal(result.isError, undefined);
+  const text = result.content[0].text;
+  assert.match(text, /偏差 2D（偏弯）/);
+  assert.match(text, /多数人可耐受/);
+});
+
+test("base curve requires sph", () => {
+  const tool = getTool("base_curve_advisor");
+  assert.throws(() => tool.handler({ cyl: -1 }), /sph/);
 });
 
 test("digital eyestrain: heavy use with symptoms and no breaks scores high", () => {
@@ -197,6 +262,23 @@ test("rx tolerance: requires both ADD values together", () => {
     () => tool.handler({ ordered_sph: -2, measured_sph: -2, ordered_add: 2 }),
     /measured_add/
   );
+});
+
+test("rx tolerance rejects missing or null sphere values", () => {
+  for (const field of ["ordered_sph", "measured_sph"] as const) {
+    const otherField = field === "ordered_sph" ? "measured_sph" : "ordered_sph";
+    for (const args of [{ [otherField]: 0 }, { [otherField]: 0, [field]: null }]) {
+      const result = executeTool("rx_tolerance_check", args);
+      assert.equal(result.isError, true);
+      assert.equal(result.content[0].text, `错误：参数 ${field} 必须是数字`);
+    }
+  }
+});
+
+test("rx tolerance accepts explicit plano spheres", () => {
+  const result = executeTool("rx_tolerance_check", { ordered_sph: 0, measured_sph: 0 });
+  assert.equal(result.isError, undefined);
+  assert.match(result.content[0].text, /\*\*合格\*\*/);
 });
 
 test("rx tolerance rejects a cylinder without its axis", () => {

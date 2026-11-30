@@ -1067,6 +1067,33 @@ export const tools: ToolDefinition[] = [
     },
     handler: handleRxToleranceCheck,
   },
+  {
+    name: "base_curve_advisor",
+    description:
+      "镜片基弧（前表面曲率 / base curve）选择建议：best-form（矫正曲面）镜片把前表面弯度配到合适范围，能把透过镜片周边（斜向）视物时产生的斜向散光与度数误差降到最小——这正是同一度数要配特定基弧的原因。本工具用 Vogel 经验公式按等效球镜 SE（= SPH + CYL/2）估算理想前表面基弧：正镜（SE ≥ 0）理想基弧 ≈ SE + 6.00D，负镜（SE < 0）≈ SE/2 + 6.00D，再就近归到常见库存基弧档（0.5 / 2 / 4 / 6 / 8 / 10D）。输出推荐基弧、更平（更薄 / 更美观）的备选及其代价；若提供现戴 / 对比基弧 current_base_curve，会比较与 best-form 的偏差并提示换片的周边适应风险。基弧为前表面名义面度数（正值，越大越弯）。与 spectacle_magnification（外形因子用到前表面度数 F1）、lens_tilt_compensation、lens_thickness_estimator 互补。仅为经验估算，实际基弧还取决于厂家片型 / 非球面设计 / 加工，请以验光师与镜片厂商为准。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sph: {
+          type: "number",
+          description: "球镜 SPH，单位 D，近视填负、远视填正，如 -4.00 或 +3.00。范围 -30~30。",
+        },
+        cyl: {
+          type: "number",
+          description:
+            "柱镜 CYL，单位 D，可正可负，无散光可不填（默认 0）；按等效球镜 SE = SPH + CYL/2 参与估算。范围 -10~10。",
+        },
+        current_base_curve: {
+          type: "number",
+          description:
+            "现戴或拟用的前表面基弧面度数，单位 D（正值，越大越弯），如 4.00。提供后会与 best-form 推荐值比较偏差并提示适应风险。范围 0-20。可不填。",
+        },
+      },
+      required: ["sph"],
+    },
+    sample: { sph: -4, cyl: -1, current_base_curve: 6 },
+    handler: handleBaseCurveAdvisor,
+  },
 ];
 
 const toolMap = new Map(tools.map((tool) => [tool.name, tool]));
@@ -3754,6 +3781,156 @@ ${renderBulletList(notes, "核验完成。")}
 - 公差针对「单片成镜度数」；一副眼镜还需核验瞳距 / 光心高度、棱镜、基弧、镜片厚度与外观，可配合 \`frame_fit_calculator\`、\`prism_resolver\`。
 - 不同标准 / 年份的阈值略有差异，本工具用常见通用值做估算，不作为正式检测报告。
 - 本工具只做科普核验，验收判定与处理请以专业机构和设备为准。`);
+}
+
+// 常见库存基弧档（前表面名义面度数，单位 D，越大越弯）。
+const STOCK_BASE_CURVES = [0.5, 2, 4, 6, 8, 10];
+// Vogel 经验常数。
+const VOGEL_CONSTANT = 6;
+// 现戴基弧与 best-form 偏差的耐受阈值（单位 D）：通常 ±2D 以内多可耐受。
+const BC_DEVIATION_TOLERATED = 2.0;
+
+// 把理想基弧就近归到库存档；按绝对差最近，相等时取更平（更小）者。
+function nearestStockBaseCurve(ideal: number): number {
+  let best = STOCK_BASE_CURVES[0];
+  let bestDiff = Infinity;
+  for (const bc of STOCK_BASE_CURVES) {
+    const diff = Math.abs(bc - ideal);
+    if (diff < bestDiff - 1e-9) {
+      bestDiff = diff;
+      best = bc;
+    }
+  }
+  return best;
+}
+
+function handleBaseCurveAdvisor(args: ToolArgs): ToolResult {
+  const sph = expectNumber(args, "sph", { min: -30, max: 30 });
+  const cyl = optionalNumber(args, "cyl", { min: -10, max: 10 }) ?? 0;
+  const currentBc = optionalNumber(args, "current_base_curve", { min: 0, max: 20 });
+
+  const se = sph + cyl / 2;
+  const isPlus = se >= 0;
+  // Vogel 经验公式：正镜 ≈ SE + 6，负镜 ≈ SE/2 + 6。
+  const idealBc = isPlus ? se + VOGEL_CONSTANT : se / 2 + VOGEL_CONSTANT;
+  const recommendedBc = nearestStockBaseCurve(idealBc);
+
+  const minStock = STOCK_BASE_CURVES[0];
+  const maxStock = STOCK_BASE_CURVES[STOCK_BASE_CURVES.length - 1];
+  const recIdx = STOCK_BASE_CURVES.indexOf(recommendedBc);
+  const flatterBc = recIdx > 0 ? STOCK_BASE_CURVES[recIdx - 1] : undefined;
+
+  // 处方画像。
+  const seLabel =
+    se > 0.05 ? "正镜（远视向）" : se < -0.05 ? "负镜（近视向）" : "接近平光";
+  const magnitude = severityLabel(Math.abs(se));
+
+  const notes: string[] = [];
+  notes.push(
+    `等效球镜 SE = SPH ${formatSignedDiopter(sph)}${
+      cyl !== 0 ? ` + CYL ${formatSignedDiopter(cyl)} / 2` : ""
+    } = ${formatSignedDiopter(se)}（${seLabel}）。`
+  );
+  notes.push(
+    isPlus
+      ? `Vogel 公式（正镜）：理想前表面基弧 ≈ SE + 6.00 = ${formatSignedDiopter(se)} + 6.00 ≈ ${formatDiopter(
+          idealBc
+        )}，就近归档为 **${formatDiopter(recommendedBc)}**。`
+      : `Vogel 公式（负镜）：理想前表面基弧 ≈ SE/2 + 6.00 = (${formatSignedDiopter(
+          se
+        )})/2 + 6.00 ≈ ${formatDiopter(idealBc)}，就近归档为 **${formatDiopter(recommendedBc)}**。`
+  );
+  notes.push(
+    "best-form（矫正曲面）原理：度数越正，最佳前表面越弯（基弧越大）；度数越负，最佳前表面越平（基弧越小）。配到位能把透过镜片周边时的斜向散光与度数误差压到最小。"
+  );
+  if (isPlus && Math.abs(se) >= 3) {
+    notes.push(
+      "高度正镜：best-form 基弧偏弯、镜片较「鼓」，若为了外观强行压平，会较快引入周边模糊；更薄 / 更平的外观通常靠非球面设计而非单纯压基弧来实现。"
+    );
+  }
+  if (!isPlus && Math.abs(se) >= 3) {
+    notes.push(
+      "中高度负镜：best-form 基弧本就偏平，与「更薄、更平、更美观」的诉求方向一致——这也是高度近视片看起来较平的原因。"
+    );
+  }
+  if (idealBc > maxStock + 1e-9) {
+    notes.push(
+      `理想基弧 ${formatDiopter(idealBc)} 已超出常见库存最弯档（${formatDiopter(
+        maxStock
+      )}），实际多用该最弯档或改用非球面 / 特殊片型。`
+    );
+  } else if (idealBc < minStock - 1e-9) {
+    notes.push(
+      `理想基弧 ${formatDiopter(idealBc)} 低于常见库存最平档（${formatDiopter(
+        minStock
+      )}），实际多用该最平档或更平的特殊基弧。`
+    );
+  }
+
+  // 更平备选。
+  let flatterLine: string;
+  if (flatterBc !== undefined) {
+    flatterLine = `**更平备选：${formatDiopter(
+      flatterBc
+    )}**——比推荐值平一档，镜片更薄、更贴脸、外观更好，但偏离 best-form，透过周边视物时的清晰度略降；对周边成像敏感者或高度数者不建议。`;
+  } else {
+    flatterLine = `已是最平的常见库存档（${formatDiopter(
+      minStock
+    )}），没有更平的备选；如需更平需走特殊片型。`;
+  }
+
+  // 现戴 / 对比基弧评估。
+  const compareLines: string[] = [];
+  if (currentBc !== undefined) {
+    const dev = currentBc - recommendedBc;
+    const absDev = Math.abs(dev);
+    const direction = dev > 0.05 ? "偏弯" : dev < -0.05 ? "偏平" : "一致";
+    compareLines.push(
+      `现戴 / 对比基弧：${formatDiopter(currentBc)}，推荐 best-form：${formatDiopter(
+        recommendedBc
+      )}，偏差 ${formatDiopter(absDev)}（${direction}）。`
+    );
+    if (absDev <= BC_DEVIATION_TOLERATED + 1e-9) {
+      compareLines.push(
+        `偏差在约 ±${formatDiopter(
+          BC_DEVIATION_TOLERATED
+        )} 以内，多数人可耐受，换片通常无明显周边不适。`
+      );
+    } else {
+      compareLines.push(
+        `偏差超过约 ±${formatDiopter(
+          BC_DEVIATION_TOLERATED
+        )}，换到差异较大的基弧后，部分人会在周边视物时觉得「拉扯 / 变形 / 游移」，需要一段适应期；对基弧敏感者建议尽量贴近 best-form 或沿用原基弧。`
+      );
+    }
+  }
+
+  const compareBlock =
+    compareLines.length > 0
+      ? `\n\n**与现戴 / 对比基弧的比较**\n${renderBulletList(compareLines, "")}`
+      : "";
+
+  return textResult(`## 镜片基弧（前表面曲率 / base curve）选择建议
+
+> best-form（矫正曲面）镜片把前表面弯度配到合适范围，能把透过镜片周边（斜向）视物时的斜向散光与度数误差降到最小。本工具用 Vogel 经验公式按等效球镜估算理想前表面基弧，再就近归到常见库存档。以下为经验估算，实际基弧还取决于厂家片型 / 非球面设计 / 加工，请以验光师与镜片厂商为准。
+
+**输入**
+- 处方：${renderPrescriptionLine(sph, cyl)}
+- 等效球镜 SE：${formatSignedDiopter(se)}（${seLabel}，${magnitude}）
+- 现戴 / 对比基弧：${currentBc !== undefined ? formatDiopter(currentBc) : "未提供"}
+
+**推荐基弧（best-form）**
+- **推荐前表面基弧：${formatDiopter(recommendedBc)}**（Vogel 理想值 ≈ ${formatDiopter(idealBc)}，就近归到库存档）
+- ${flatterLine}
+- 常见库存基弧档（前表面名义面度数）：${STOCK_BASE_CURVES.map((bc) => formatDiopter(bc)).join(" / ")}${compareBlock}
+
+**说明**
+${renderBulletList(notes, "数值看起来合理。")}
+
+**提醒**
+- Vogel 公式只是 best-form 的快速近似；厂商实际片型（尤其非球面 / 自由曲面）会按自家设计选基弧，可能与此略有出入。
+- 前表面度数 F1 会影响镜片外形因子（放大率）与厚度：想看它对视网膜像放大 / 缩小的影响可配合 \`spectacle_magnification\`，看倾斜带来的如戴度数变化配合 \`lens_tilt_compensation\`，看厚度 / 减薄配合 \`lens_thickness_estimator\`。
+- 本工具只做科普估算，不替代专业验光与镜片定制。`);
 }
 
 function acuityLevelLabel(decimal: number): string {
