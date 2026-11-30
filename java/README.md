@@ -274,7 +274,8 @@ curl -X POST http://localhost:8080/api/tools/digital_eyestrain_guide \
   -d '{"screenHours":9,"symptoms":["dryness","blur","neck_shoulder"],"takesBreaks":false,"screenDistanceCm":40,"age":32}'
 ```
 
-配镜处方公差核验（给订单 `orderedSph`/`orderedCyl`/`orderedAxis` 与实测 `measuredSph`/`measuredCyl`/`measuredAxis`，可选 `orderedAdd`/`measuredAdd`）：
+配镜处方公差核验。必填订单球镜 `orderedSph` 和实测球镜 `measuredSph`，平光请传 `0`。
+球镜字段缺失或为 `null` 时返回 HTTP 400。有柱镜时需同时提供对应轴位，核验下加光需同时提供 `orderedAdd` 和 `measuredAdd`。
 
 ```bash
 curl -X POST http://localhost:8080/api/tools/rx_tolerance_check \

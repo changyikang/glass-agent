@@ -264,6 +264,23 @@ test("rx tolerance: requires both ADD values together", () => {
   );
 });
 
+test("rx tolerance rejects missing or null sphere values", () => {
+  for (const field of ["ordered_sph", "measured_sph"] as const) {
+    const otherField = field === "ordered_sph" ? "measured_sph" : "ordered_sph";
+    for (const args of [{ [otherField]: 0 }, { [otherField]: 0, [field]: null }]) {
+      const result = executeTool("rx_tolerance_check", args);
+      assert.equal(result.isError, true);
+      assert.equal(result.content[0].text, `错误：参数 ${field} 必须是数字`);
+    }
+  }
+});
+
+test("rx tolerance accepts explicit plano spheres", () => {
+  const result = executeTool("rx_tolerance_check", { ordered_sph: 0, measured_sph: 0 });
+  assert.equal(result.isError, undefined);
+  assert.match(result.content[0].text, /\*\*合格\*\*/);
+});
+
 test("rx tolerance rejects a cylinder without its axis", () => {
   const tool = getTool("rx_tolerance_check");
   assert.throws(

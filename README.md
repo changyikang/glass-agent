@@ -173,6 +173,9 @@ curl -X POST http://localhost:8080/api/tools/lens_recommendation \
   -d '{"sph":-7.5,"cyl":-2.0,"usage":"daily","budget":"premium"}'
 ```
 
+For `rx_tolerance_check`, send both the ordered and measured sphere. Use an explicit
+`0` for a plano sphere. The Java REST endpoint returns HTTP 400 if either value is missing or null.
+
 Chat with the agent (needs `AI_API_KEY`). Send the same `conversationId` across
 turns so it remembers the dialogue, asks what it still needs, then recommends and
 attaches purchase links:
@@ -347,6 +350,9 @@ curl -X POST http://localhost:8080/api/tools/lens_recommendation \
   -H 'Content-Type: application/json' \
   -d '{"sph":-7.5,"cyl":-2.0,"usage":"daily","budget":"premium"}'
 ```
+
+调用 `rx_tolerance_check` 时，订单与实测球镜都必填，平光请明确传 `0`。
+任一字段缺失或为 `null` 时，Java REST 接口返回 HTTP 400。
 
 智能体对话（需配置 `AI_API_KEY`）。多轮之间传同一个 `conversationId`，
 它就能记住上下文：先主动追问缺的信息，再给出建议并附上购买链接：

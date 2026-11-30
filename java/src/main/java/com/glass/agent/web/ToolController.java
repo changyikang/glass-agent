@@ -268,10 +268,17 @@ public class ToolController {
 
     @PostMapping("/rx_tolerance_check")
     public ToolResponse rxToleranceCheck(@RequestBody RxToleranceRequest req) {
-        return run("rx_tolerance_check", req,
-                () -> tools.rxToleranceCheck(req.orderedSph(), req.orderedCyl(), req.orderedAxis(),
-                        req.measuredSph(), req.measuredCyl(), req.measuredAxis(),
-                        req.orderedAdd(), req.measuredAdd()));
+        return run("rx_tolerance_check", req, () -> {
+            if (req.orderedSph() == null) {
+                throw new IllegalArgumentException("参数 ordered_sph 必须是数字");
+            }
+            if (req.measuredSph() == null) {
+                throw new IllegalArgumentException("参数 measured_sph 必须是数字");
+            }
+            return tools.rxToleranceCheck(req.orderedSph(), req.orderedCyl(), req.orderedAxis(),
+                    req.measuredSph(), req.measuredCyl(), req.measuredAxis(),
+                    req.orderedAdd(), req.measuredAdd());
+        });
     }
 
     @PostMapping("/base_curve_advisor")
@@ -398,8 +405,8 @@ public class ToolController {
                                           Double screenDistanceCm, Integer age) {
     }
 
-    public record RxToleranceRequest(double orderedSph, Double orderedCyl, Integer orderedAxis,
-                                     double measuredSph, Double measuredCyl, Integer measuredAxis,
+    public record RxToleranceRequest(Double orderedSph, Double orderedCyl, Integer orderedAxis,
+                                     Double measuredSph, Double measuredCyl, Integer measuredAxis,
                                      Double orderedAdd, Double measuredAdd) {
     }
 
